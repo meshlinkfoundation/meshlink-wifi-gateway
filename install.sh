@@ -68,7 +68,7 @@ Options:
   --tls-cert FILE        Publicly-trusted certificate (PEM). Implies trusted TLS.
   --tls-key FILE         Matching private key (PEM). Required with --tls-cert.
   --broker-dir DIR       Broker checkout. Default: ../broker next to this script.
-  --admin-password PASS  Dashboard password. Default is admin. An existing password is kept.
+  --admin-password PASS  Dashboard password. Default is a random password shown in the install summary. An existing password is kept.
   --list-interfaces      Show detected network interfaces and exit
   -h, --help             Show this help
 
@@ -372,7 +372,9 @@ ok "Broker ready"
 BROKER_CONFIG="$BROKER_DIR/server/config/meshlink-config.json"
 [ -f "$BROKER_CONFIG" ] || fail "Broker config not found: $BROKER_CONFIG"
 if [ -z "$ADMIN_PASSWORD" ]; then
-    ADMIN_PASSWORD="admin"
+    # Never leave a node on a known default password. Generate a random one;
+    # it is printed in the install summary and saved to /etc/meshlink/admin-password.
+    ADMIN_PASSWORD=$(python3 -c 'import secrets, string; alphabet = string.ascii_letters + string.digits; print("".join(secrets.choice(alphabet) for _ in range(20)))')
     ADMIN_EXPLICIT=0
 else
     ADMIN_EXPLICIT=1
@@ -385,7 +387,10 @@ with open(path) as handle:
     data = json.load(handle)
 admin = data.setdefault("admin", {})
 current = str(admin.get("password") or "")
-if explicit or current in ("", "change-me"):
+# Treat the old shipped default ("admin") and placeholders as unset so an
+# existing node upgrades to a random password on the next install unless the
+# operator explicitly passes --admin-password.
+if explicit or current in ("", "change-me", "admin"):
     admin["password"] = password
     admin["dashboardEnabled"] = True
     with open(path, "w") as handle:
@@ -396,6 +401,8 @@ else:
     print("kept")
 PY
 )
+# The config file holds the admin password; keep it readable only by its owner.
+chmod 600 "$BROKER_CONFIG"
 SAVED_ADMIN_PASSWORD=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["admin"]["password"])' "$BROKER_CONFIG")
 sudo mkdir -p /etc/meshlink
 printf '%s\n' "$SAVED_ADMIN_PASSWORD" | sudo tee /etc/meshlink/admin-password >/dev/null
